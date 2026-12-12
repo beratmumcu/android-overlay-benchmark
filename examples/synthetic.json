@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "source": "synthetic example",
+  "package": "com.example.overlay",
+  "label": "two test sprites",
+  "cpu_ticks_per_second": 100,
+  "samples": [
+    {
+      "duration_s": 60.01,
+      "cpu_pct_one_core": 12.2,
+      "pss_mib_start": 91.2,
+      "pss_mib_end": 92.0,
+      "frames": 1100,
+      "janky_frames": 11,
+      "jank_pct": 1.0,
+      "visible_overlays_start": 2,
+      "visible_overlays_end": 2
+    },
+    {
+      "duration_s": 60.0,
+      "cpu_pct_one_core": 11.6,
+      "pss_mib_start": 92.0,
+      "pss_mib_end": 92.4,
+      "frames": 1080,
+      "janky_frames": 18,
+      "jank_pct": 1.67,
+      "visible_overlays_start": 2,
+      "visible_overlays_end": 2
+    },
+    {
+      "duration_s": 60.02,
+      "cpu_pct_one_core": 12.0,
+      "pss_mib_start": 92.4,
+      "pss_mib_end": 92.5,
+      "frames": 1060,
+      "janky_frames": 14,
+      "jank_pct": 1.32,
+      "visible_overlays_start": 2,
+      "visible_overlays_end": 2
+    }
+  ]
+}
