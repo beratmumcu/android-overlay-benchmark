@@ -2,6 +2,10 @@
 
 A read-only ADB benchmark for Android screen overlays. It writes a JSON report and a Markdown summary with CPU, memory, frame counters and visible window counts for a selected package. It needs Python 3.10+ and Android platform-tools. The device must be authorized for ADB.
 
+![A synthetic ADB sample showing the command, two snapshots, interval metrics and report files.](docs/measurement-flow.gif)
+
+The preview uses synthetic ADB responses and shows metrics calculated by the benchmark.
+
 ## Run
 
 Open the app and reach the desired scenario on the device before starting a measurement. Use a stable foreground screen behind the overlay.
