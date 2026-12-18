@@ -13,6 +13,14 @@ python benchmark.py com.example.overlay --label "two overlays" --seconds 60 --re
 
 Use `--serial` when multiple devices are attached and `--adb` if ADB is outside PATH. Reports are written under `measurements/` by default. The tool uses read-only ADB commands and leaves application preferences, processes and graphics counters unchanged.
 
+## Frame duration and overlay visibility
+
+Reports include approximate p50, p95 and p99 frame durations in milliseconds when the start and end HWUI histograms have matching buckets, valid counter deltas and the same frame population as the counter sample. These are histogram estimates for the measured interval. Use `-` in Markdown or `null` in JSON when the histogram is unavailable or ambiguous. The additional `frame_percentiles_ms` field is part of JSON schema version 2.
+
+Window counts include only the chosen package's application overlay windows. The parser accepts both `APPLICATION_OVERLAY` and numeric type `2038`. An explicit visibility flag takes priority. If that flag is missing, the parser checks the displayed view, surface and app-op flags and excludes windows pending removal. These counts are snapshots at the start and end of each sample.
+
+Run the parser tests with `python -m unittest discover -s tests -v`.
+
 ## Interpret results
 
 - CPU is normalized to one logical core and can exceed 100% on multi-threaded workloads. It uses the device clock tick rate and a stable process identity. A missing measurement is represented by null in JSON and a dash in Markdown.

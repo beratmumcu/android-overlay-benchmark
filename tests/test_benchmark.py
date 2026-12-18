@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from benchmark import (
-    CpuPoint, Sample, cpu_percent, frame_delta, markdown, observe, parse_frame_counters,
+    parse_frame_histogram, interval_percentiles, CpuPoint, Sample, cpu_percent, frame_delta, markdown, observe, parse_frame_counters,
     parse_proc_stat, parse_pss, parse_visible_overlays,
 )
 
@@ -52,13 +52,28 @@ class ParserTests(unittest.TestCase):
         self.assertIsNone(parse_visible_overlays("unmatched dump", "com.example.app"))
         self.assertIsNone(parse_visible_overlays(window(0, "com.example.app", visibility=None), "com.example.app"))
 
+    def test_interval_histogram_rejects_bad_samples(self):
+        start = parse_frame_histogram("HISTOGRAM: 5ms=100 10ms=30 20ms=9")
+        end = parse_frame_histogram("HISTOGRAM: 5ms=154 10ms=72 20ms=13")
+        self.assertEqual(interval_percentiles(start, end, 100), (5, 10, 20))
+        self.assertIsNone(interval_percentiles(start, end, 99))
+        self.assertIsNone(interval_percentiles(end, start, 100))
+        self.assertIsNone(parse_frame_histogram("HISTOGRAM: 1ms=1\nHISTOGRAM: 1ms=1"))
+
+    def test_numeric_overlay_type_and_visibility_fallback(self):
+        block = window(0, "com.example.app", "2038", None)
+        visible = block + "mViewVisibility=0x0 mAppOpVisibility=true"
+        self.assertEqual(parse_visible_overlays(visible, "com.example.app"), 1)
+        self.assertEqual(parse_visible_overlays(visible + " mRemoveAfterExit=true", "com.example.app"), 0)
+        self.assertIsNone(parse_visible_overlays(block, "com.example.app"))
+
     def test_markdown_keeps_unavailable_distinct_from_zero(self):
         from dataclasses import asdict
         report = {
             "package": "com.example.app", "label": "demo", "source": "synthetic",
             "samples": [asdict(Sample(60, None, None, None, 0, 0, None, 0, 0))],
         }
-        self.assertIn("| 60 | - | - | - | 0 | 0 | - | 0 | 0 |", markdown(report))
+        self.assertIn("| 60 | - | - | - | 0 | 0 | - | 0 | 0 | - |", markdown(report))
 
     def test_observation_uses_only_read_commands(self):
         class FakeAdb:

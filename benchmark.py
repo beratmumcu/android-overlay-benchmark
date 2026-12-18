@@ -52,6 +52,7 @@ class Sample:
     jank_pct: float | None
     visible_overlays_start: int | None
     visible_overlays_end: int | None
+    frame_percentiles_ms: tuple[int, int, int] | None = None
 
 
 def parse_proc_stat(output, pid):
@@ -98,6 +99,41 @@ def frame_delta(start, end):
     return total, jank, round(100 * jank / total, 2) if total else None
 
 
+def parse_frame_histogram(output):
+    """Return the first HWUI frame-duration histogram, when unambiguous."""
+    rows = re.findall(r"(?m)^\s*HISTOGRAM:\s*([^\r\n]+)", output or "")
+    if len(rows) != 1:
+        return None
+    counts = {}
+    for bucket in rows[0].split():
+        match = re.fullmatch(r"(\d+)ms=(\d+)", bucket)
+        if not match:
+            return None
+        duration, count = map(int, match.groups())
+        if duration in counts:
+            return None
+        counts[duration] = count
+    return counts or None
+
+
+def interval_percentiles(start, end, frames):
+    if not start or not end or start.keys() != end.keys() or not frames:
+        return None
+    delta = {key: end[key] - start[key] for key in end}
+    # Reject counter resets and histograms whose population disagrees with gfxinfo.
+    if min(delta.values()) < 0 or sum(delta.values()) != frames:
+        return None
+    ranks = [(frames * p + 99) // 100 for p in (50, 95, 99)]
+    result = []
+    cumulative = 0
+    for bucket in sorted(delta):
+        cumulative += delta[bucket]
+        while ranks and cumulative >= ranks[0]:
+            result.append(bucket)
+            ranks.pop(0)
+    return tuple(result)
+
+
 def parse_visible_overlays(output, package):
     """Count typed application overlays with an explicit visible flag."""
     if not output:
@@ -110,12 +146,20 @@ def parse_visible_overlays(output, package):
         title = header[1].strip()
         end = windows[index + 1].start() if index + 1 < len(windows) else len(output)
         block = output[header.end():end]
-        if title.split("/", 1)[0] != package or not re.search(r"\bty=APPLICATION_OVERLAY\b", block):
+        if title.split("/", 1)[0] != package or not re.search(r"\b(?:ty=APPLICATION_OVERLAY|(?:ty|type)=2038)\b", block):
             continue
         flag = re.search(r"(?m)^[ \t]*isVisible=(true|false)\b", block)
-        if flag is None:
+        if flag is not None:
+            visible += flag[1] == "true"
+            continue
+        # Some Android 16 dumps omit isVisible. Require all fallback fields.
+        fields = [re.search(r"\b" + pattern, block) for pattern in (
+            r"mViewVisibility=(0x[0-9a-fA-F]+)\b", r"mHasSurface=(true|false)\b",
+            r"mAppOpVisibility=(true|false)\b")]
+        if not all(fields):
             return None
-        visible += flag[1] == "true"
+        shown = int(fields[0][1], 16) == 0 and all(f[1] == "true" for f in fields[1:])
+        visible += shown and not re.search(r"\bmRemoveAfterExit=true\b", block)
     return visible
 
 
@@ -134,11 +178,13 @@ def cpu_snapshot(adb, package):
 def observe(adb, package, seconds, hz):
     windows_start = parse_visible_overlays(adb.shell("dumpsys", "window", "windows"), package)
     pss_start = parse_pss(adb.shell("dumpsys", "meminfo", package))
-    frame_start = parse_frame_counters(adb.shell("dumpsys", "gfxinfo", package))
+    gfx_start = adb.shell("dumpsys", "gfxinfo", package)
+    frame_start = parse_frame_counters(gfx_start)
     cpu_start, start = cpu_snapshot(adb, package)
     time.sleep(seconds)
     cpu_end, end = cpu_snapshot(adb, package)
-    frame_end = parse_frame_counters(adb.shell("dumpsys", "gfxinfo", package))
+    gfx_end = adb.shell("dumpsys", "gfxinfo", package)
+    frame_end = parse_frame_counters(gfx_end)
     pss_end = parse_pss(adb.shell("dumpsys", "meminfo", package))
     windows_end = parse_visible_overlays(adb.shell("dumpsys", "window", "windows"), package)
 
@@ -146,8 +192,11 @@ def observe(adb, package, seconds, hz):
         cpu_start.pid, cpu_start.started_ticks
     ) == (cpu_end.pid, cpu_end.started_ticks)
     frames = frame_delta(frame_start, frame_end) if same_process else (None, None, None)
+    percentiles = interval_percentiles(
+        parse_frame_histogram(gfx_start), parse_frame_histogram(gfx_end), frames[0]
+    )
     return Sample(round(end - start, 2), cpu_percent(cpu_start, cpu_end, hz, end - start),
-                  pss_start, pss_end, *frames, windows_start, windows_end)
+                  pss_start, pss_end, *frames, windows_start, windows_end, percentiles)
 
 
 def markdown(report):
@@ -160,12 +209,15 @@ def markdown(report):
         f"Package: {report['package']}", f"Scenario: {report['label']}",
         f"Source: {report['source']}", "",
         row(["Seconds", "CPU % (one core)", "PSS start (MiB)", "PSS end (MiB)",
-             "Frames", "Janky", "Jank %", "Visible overlays start", "Visible overlays end"]),
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+             "Frames", "Janky", "Jank %", "Visible overlays start", "Visible overlays end", "p50/p95/p99 (ms)"]),
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     keys = ("duration_s", "cpu_pct_one_core", "pss_mib_start", "pss_mib_end",
             "frames", "janky_frames", "jank_pct", "visible_overlays_start", "visible_overlays_end")
-    lines.extend(row(sample[key] for key in keys) for sample in data)
+    for sample in data:
+        percentiles = sample.get("frame_percentiles_ms")
+        lines.append(row([*(sample[key] for key in keys),
+                          "/".join(map(str, percentiles)) if percentiles else None]))
     lines.extend(["", "Medians include only available samples.", ""])
     for title, metric in (("CPU %", "cpu_pct_one_core"), ("PSS end (MiB)", "pss_mib_end"), ("Jank %", "jank_pct")):
         values = [entry[metric] for entry in data if entry[metric] is not None]
@@ -196,7 +248,7 @@ def main():
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         hz = digit(adb.shell("getconf", "CLK_TCK"))
         report = {
-            "schema_version": 1,
+            "schema_version": 2,
             "source": "adb",
             "started_utc": stamp,
             "package": args.package,
